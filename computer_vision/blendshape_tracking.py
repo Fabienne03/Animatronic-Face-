@@ -12,7 +12,7 @@ from mediapipe.tasks.python import vision
 
 options = vision.FaceLandmarkerOptions(
     base_options=python.BaseOptions(
-        model_asset_path="face_landmarker.task"
+        model_asset_path="models/face_landmarker.task"
     ),
     running_mode=vision.RunningMode.VIDEO,
     num_faces=1,

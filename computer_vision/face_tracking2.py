@@ -4,13 +4,13 @@ from mediapipe.tasks import python  # Tools for loading the model.
 from mediapipe.tasks.python import vision  # Face Landmarker tools.
 
 # Import the seperate expression detection 
-from expression import detect_expression 
+from expressions_test import detect_expression 
 
 # Tell MediaPipe where the downloaded model is stored.
 # VIDEO mode processes a series of camera frames.
 options = vision.FaceLandmarkerOptions(
     base_options=python.BaseOptions(
-        model_asset_path="face_landmarker.task"
+        model_asset_path="models/face_landmarker.task"
     ),
     running_mode=vision.RunningMode.VIDEO,
     num_faces=1,  # We will track one person at a time.
