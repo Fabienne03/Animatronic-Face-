@@ -1,0 +1,5 @@
+mediapipe==0.10.21
+opencv-contrib-python==4.10.0.84
+pyserial
+# MediaPipe dependency with a prebuilt wheel for Intel macOS 12.
+sentencepiece==0.2.0; sys_platform == "darwin" and platform_machine == "x86_64"
