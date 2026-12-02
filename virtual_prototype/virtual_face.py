@@ -28,9 +28,8 @@ EXPRESSIONS = {
 
 def draw_face(angles, expression="Live Tracking"):
 
-    canvas = np.full((650, 950, 3), 30, dtype=np.uint8)
+    canvas = np.full((650, 560, 3), 30, dtype=np.uint8)
 
-    # Unpack all ten servo angles
     (
         left_brow, right_brow,
         left_mouth, right_mouth,
@@ -147,46 +146,35 @@ def draw_face(angles, expression="Live Tracking"):
         (100,100,220), 4
     )
 
-    # Status
+      
     cv2.putText(
-        canvas, expression, (530,45),
+        canvas,
+        "INIT Build: Hardware Team",
+        (85, 40),
         cv2.FONT_HERSHEY_SIMPLEX,
-        0.8, (100,255,180), 2
+        0.85,
+        (100, 255, 180),
+        2
     )
 
-    # Display all ten servo angles
-    for i, (name, angle) in enumerate(
-        zip(SERVO_NAMES, angles)
-    ):
-        y = 95 + i * 51
+    # Tracking status
+    text_size = cv2.getTextSize(
+        expression,
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.8,
+        2
+    )[0]
 
-        cv2.putText(
-            canvas,
-            f"S{i+1} {name}: {int(angle)} deg",
-            (530,y),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.55, (255,255,255), 1
-        )
-
-        cv2.rectangle(
-            canvas, (530,y+10),
-            (900,y+20), (70,70,70), -1
-        )
-
-        length = int(
-            np.clip(angle,0,180) / 180 * 370
-        )
-
-        cv2.rectangle(
-            canvas, (530,y+10),
-            (530+length,y+20),
-            (100,220,150), -1
-        )
+    text_x = (canvas.shape[1] - text_size[0]) // 2
 
     cv2.putText(
-        canvas, "ANIMATRONIC FACE - 10 SERVO MVP",
-        (30,625), cv2.FONT_HERSHEY_SIMPLEX,
-        0.7, (255,255,255), 2
+        canvas,
+        expression,
+        (text_x, 605),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.8,
+        (100, 255, 180),
+        2
     )
 
     return canvas

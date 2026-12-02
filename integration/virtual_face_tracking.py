@@ -6,22 +6,21 @@ import sys
 import time
 from pathlib import Path
 
+# Project paths
 ROOT = Path(__file__).resolve().parents[1]
+
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "computer_vision"))
 
 from virtual_prototype.virtual_face import draw_face
+from computer_vision.expression import detect_expression
+from servo_control import servo_mapping as servos
 
-from servo_control.servo_mapping import (
-    map_blendshapes,
-    smooth_angles,
-    NEUTRAL_ANGLES
-)
 
 MODEL_PATH = str(
     ROOT / "models" / "face_landmarker.task"
 )
 
-# MediaPipe configuration
 options = mp.tasks.vision.FaceLandmarkerOptions(
     base_options=mp.tasks.BaseOptions(
         model_asset_path=MODEL_PATH
@@ -39,18 +38,23 @@ landmarker = (
 
 cap = cv2.VideoCapture(0)
 
-# Initialize all ten servos
-angles = NEUTRAL_ANGLES.copy()
+angles = servos.NEUTRAL_ANGLES.copy()
 
 start = time.monotonic()
 last_timestamp = -1
 
-print("Starting 10-servo facial tracking...")
+SHOW_LANDMARKS = True
+
+print("Starting Animatronic Face Live Demo...")
+print("Q - Quit")
+print("L - Toggle facial landmarks")
 
 try:
 
     if not cap.isOpened():
         raise RuntimeError("Could not open webcam")
+
+    servos.connect_arduino()
 
     while True:
 
@@ -86,34 +90,68 @@ try:
                 for item in result.face_blendshapes[0]
             }
 
-            # Convert blendshapes into 10 servo angles
-            target = map_blendshapes(scores)
+            # Detect happy, sad, angry, etc.
+            expression = detect_expression(scores)
+
+            # Calculate all ten servo angles
+            target = servos.map_blendshapes(scores)
 
             status = "Live Tracking"
 
         else:
 
-            target = NEUTRAL_ANGLES.copy()
-            status = "No Face Detected"
+            target = servos.NEUTRAL_ANGLES.copy()
 
-        # Smooth servo movement
-        angles = smooth_angles(angles, target)
+            expression = "No Face Detected"
+            status = "Waiting for Face"
 
-       
-        # Render virtual animatronic face
-        virtual_face = draw_face(angles, status)
+        # Smooth movement and transmit to Arduino
+        angles = servos.smooth_angles(
+            angles, target
+        )
 
-        # Prepare webcam display
-        webcam = cv2.flip(frame, 1)
+        virtual_face = draw_face(
+            angles, status
+        )
+
+
+        webcam = frame.copy()
+
+        if SHOW_LANDMARKS and result.face_landmarks:
+
+            h, w = webcam.shape[:2]
+
+            for point in result.face_landmarks[0]:
+
+                x = int(point.x * w)
+                y = int(point.y * h)
+
+                cv2.circle(
+                    webcam,
+                    (x, y),
+                    1,
+                    (0, 255, 0),
+                    -1
+                )
+
+        webcam = cv2.flip(webcam, 1)
 
         # Match webcam height to virtual face
         height = virtual_face.shape[0]
+
         scale = height / webcam.shape[0]
+
         width = int(webcam.shape[1] * scale)
 
-        webcam = cv2.resize(webcam, (width, height))
+        webcam = cv2.resize(
+            webcam, (width, height)
+        )
 
-        # Add webcam title
+
+        # ==================================
+        # DASHBOARD LABELS
+        # ==================================
+
         cv2.putText(
             webcam,
             "LIVE WEBCAM",
@@ -124,16 +162,53 @@ try:
             2
         )
 
-        # Combine webcam and virtual face
+        # Display detected expression
+        cv2.putText(
+            webcam,
+            f"Expression: {expression}",
+            (20, 75),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.85,
+            (255, 255, 255),
+            2
+        )
+
+        # Check Arduino connection
+        connected = (
+            servos.arduino is not None
+            and servos.arduino.is_open
+        )
+
+        if connected:
+
+            hardware_status = "Arduino Connected"
+            hardware_color = (100, 255, 100)
+
+        else:
+
+            hardware_status = "Virtual Mode"
+            hardware_color = (0, 200, 255)
+
+        cv2.putText(
+            webcam,
+            hardware_status,
+            (20, height - 25),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.65,
+            hardware_color,
+            2
+        )
+
         dashboard = np.hstack([
             webcam,
             virtual_face
         ])
 
-        # Resize dashboard for MacBook screen
         display_width = 1200
 
-        scale = display_width / dashboard.shape[1]
+        scale = (
+            display_width / dashboard.shape[1]
+        )
 
         dashboard = cv2.resize(
             dashboard,
@@ -143,17 +218,26 @@ try:
             )
         )
 
-        # Display combined dashboard
         cv2.imshow(
-            "Animatronic Face - Live MVP",
+            "Animatronic Face - Live Demo",
             dashboard
         )
 
-        # Press Q to exit
-        if cv2.waitKey(1) & 0xFF == ord("q"):
+
+        key = cv2.waitKey(1) & 0xFF
+
+        if key == ord("q"):
             break
 
+        elif key == ord("l"):
+            SHOW_LANDMARKS = not SHOW_LANDMARKS
+
+
 finally:
+
+    servos.close_arduino()
     cap.release()
     landmarker.close()
     cv2.destroyAllWindows()
+
+    print("Live demo stopped.")

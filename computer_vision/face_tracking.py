@@ -1,81 +1,218 @@
-import cv2  # OpenCV captures webcam images and draws dots.
-import mediapipe as mp  # MediaPipe detects facial features.
-from mediapipe.tasks import python  # Tools for loading the model.
-from mediapipe.tasks.python import vision  # Face Landmarker tools.
 
-# Import the seperate expression detection 
-from expression import detect_expression 
+import cv2
+import mediapipe as mp
+import numpy as np
+import sys
+import time
 
-# Tell MediaPipe where the downloaded model is stored.
-# VIDEO mode processes a series of camera frames.
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from servo_control import servo_mapping as servos
+
+from pathlib import Path
+from mediapipe.tasks import python
+from mediapipe.tasks.python import vision
+
+# Locate the project root
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+# Import expression detection
+from expression import detect_expression
+
+# Import servo mapping and hardware communication
+from servo_control import servo_mapping as servos
+
+
+MODEL_PATH = ROOT / "models" / "face_landmarker.task"
+
 options = vision.FaceLandmarkerOptions(
     base_options=python.BaseOptions(
-        model_asset_path="face_landmarker.task"
+        model_asset_path=str(MODEL_PATH)
     ),
     running_mode=vision.RunningMode.VIDEO,
-    num_faces=1,  # We will track one person at a time.
+    num_faces=1,
     output_face_blendshapes=True
 )
 
-# Load the model into the facial landmark detector.
-landmarker = vision.FaceLandmarker.create_from_options(options)
+landmarker = vision.FaceLandmarker.create_from_options(
+    options
+)
 
-# Connect to the computer's default camera.
 camera = cv2.VideoCapture(0)
+
 if not camera.isOpened():
-    landmarker.close()  # Clean up before stopping.
+    landmarker.close()
     raise RuntimeError("Could not open webcam.")
 
-# Video mode requires timestamps that increase each frame.
+
+# ==========================================
+# SERVO SETUP
+# ==========================================
+
+current_angles = servos.NEUTRAL_ANGLES.copy()
+
 timestamp_ms = 0
-print("Face tracking is running. Press Q to quit.")
+current_angles = servos.NEUTRAL_ANGLES.copy()
+servos.connect_arduino()
+
+last_print = 0
+start_time = time.monotonic()
+
+print("Face tracking is running.")
+print("Tracking all 10 servos.")
+print("Press Q to quit.")
+
+servos.connect_arduino()
+
 
 try:
-    while True:  # Repeat while the webcam is running.
-        success, frame = camera.read()  # Capture a new frame.
+
+    while True:
+
+        success, frame = camera.read()
+
         if not success:
-            break  # Stop if no picture was captured.
+            break
 
-        frame = cv2.flip(frame, 1)  # Mirror the webcam image.
+        frame = cv2.flip(frame, 1)
 
-        # OpenCV uses BGR color; MediaPipe expects RGB.
-        rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        rgb_frame = cv2.cvtColor(
+            frame,
+            cv2.COLOR_BGR2RGB
+        )
 
-        # Wrap the image in MediaPipe's image format.
         mp_image = mp.Image(
             image_format=mp.ImageFormat.SRGB,
             data=rgb_frame
         )
 
-        timestamp_ms += 33  # Approximate a 30-fps video clock.
+        timestamp_ms = max(
+            timestamp_ms + 1,
+            int((time.monotonic() - start_time) * 1000)
+        )
 
-        # Ask MediaPipe to find landmarks in this frame.
-        result = landmarker.detect_for_video(mp_image, timestamp_ms)
+        result = landmarker.detect_for_video(
+            mp_image,
+            timestamp_ms
+        )
 
-        # If a face is found, draw each landmark as a dot.
+        # Default to neutral when no face is detected
+        target_angles = servos.NEUTRAL_ANGLES.copy()
+        expression = "No face detected"
+
         if result.face_landmarks:
-            height, width = frame.shape[:2]  # Image size in pixels.
+
+            height, width = frame.shape[:2]
+
+            # Draw facial landmarks
             for point in result.face_landmarks[0]:
-                # Landmark positions are relative to image size.
+
                 x = int(point.x * width)
                 y = int(point.y * height)
-                # Draw a small green circle at that position.
-                cv2.circle(frame, (x, y), 1, (0, 255, 0), -1)
-            
-            #  Detect the expression using the blendshapes from MediaPipe
-            if result.face_blendshapes:
-                blendshapes = {bs.category_name: bs.score for bs in result.face_blendshapes[0]}
-                expression = detect_expression(blendshapes)
-                cv2.putText(frame, f"Expression: {expression}", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
-            
-        # Show the original camera image with dots added.
-        cv2.imshow("Animatronic Face Landmarks", frame)
 
-        # Exit when Q is pressed in the camera window.
+                cv2.circle(
+                    frame,
+                    (x, y),
+                    1,
+                    (0, 255, 0),
+                    -1
+                )
+
+            if result.face_blendshapes:
+
+                blendshapes = {
+                    bs.category_name: bs.score
+                    for bs in result.face_blendshapes[0]
+                }
+
+                # Detect facial expression
+                expression = detect_expression(blendshapes)
+                target_angles = servos.map_blendshapes(blendshapes)
+                current_angles = servos.smooth_angles(current_angles, target_angles)
+
+                # Convert facial movements into servo angles
+                target_angles = servos.map_blendshapes(
+                    blendshapes
+                )
+
+        # Smooth movements and send angles to Arduino
+        current_angles = servos.smooth_angles(
+            current_angles,
+            target_angles
+        )
+
+        # Display expression
+        cv2.putText(
+            frame,
+            f"Expression: {expression}",
+            (10, 30),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.8,
+            (0, 255, 0),
+            2
+        )
+
+        # Display Arduino connection status
+        connected = (
+            servos.arduino is not None
+            and servos.arduino.is_open
+        )
+
+        status = (
+            "Arduino: Connected"
+            if connected
+            else "Arduino: Disconnected"
+        )
+
+        status_color = (
+            (0, 255, 0)
+            if connected
+            else (0, 0, 255)
+        )
+
+        cv2.putText(
+            frame,
+            status,
+            (10, 60),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.7,
+            status_color,
+            2
+        )
+
+        # Print calculated angles once per second
+        now = time.monotonic()
+
+        if now - last_print >= 1:
+
+            print(
+                "Tracking angles:",
+                np.rint(current_angles).astype(int).tolist()
+            )
+
+            last_print = now
+
+        # Display live webcam
+        cv2.imshow(
+            "Animatronic Face - Live Tracking",
+            frame
+        )
+
         if cv2.waitKey(1) & 0xFF == ord("q"):
             break
 
+
 finally:
-    camera.release()  # Release webcam even if something fails.
-    cv2.destroyAllWindows()  # Close camera windows.
-    landmarker.close()  # Release MediaPipe resources.import cv2 # OpenCV captures webcam images and draws dots.
+
+    servos.close_arduino()
+    camera.release()
+    cv2.destroyAllWindows()
+    landmarker.close()
+    servos.close_arduino()
+
+    print("Face tracking stopped.")

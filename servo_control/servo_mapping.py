@@ -1,5 +1,30 @@
 
 import numpy as np
+import serial
+import serial.tools.list_ports
+import time
+import atexit
+
+
+# ==========================================
+# ARDUINO CONNECTION SETTINGS
+# ==========================================
+
+HARDWARE_ENABLED = True
+BAUD_RATE = 9600
+UPDATE_RATE = 15
+
+# Set to your exact port if auto-detection fails
+ARDUINO_PORT = None
+
+arduino = None
+last_send_time = 0
+last_connection_attempt = -float("inf")
+
+
+# ==========================================
+# SERVO CONFIGURATION
+# ==========================================
 
 SERVO_NAMES = [
     "Left Eyebrow",
@@ -16,10 +41,176 @@ SERVO_NAMES = [
 
 NEUTRAL_ANGLES = np.array([90.0] * 10)
 
+# Individual physical servo adjustments
+SERVO_OFFSETS = np.array([
+    0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0
+])
+
+# Change 1 to -1 to reverse a servo
+SERVO_DIRECTIONS = np.array([
+    1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1
+])
+
+# Conservative initial hardware limits
+SERVO_MIN = np.array([70] * 10)
+SERVO_MAX = np.array([110] * 10)
+
+
+# ==========================================
+# SERIAL COMMUNICATION
+# ==========================================
+
+def connect_arduino():
+
+    global arduino, last_connection_attempt
+
+    if not HARDWARE_ENABLED:
+        return False
+
+    if arduino is not None and arduino.is_open:
+        return True
+
+    now = time.monotonic()
+
+    if now - last_connection_attempt < 5:
+        return False
+
+    last_connection_attempt = now
+
+    port = ARDUINO_PORT
+
+    if port is None:
+
+        ports = serial.tools.list_ports.comports()
+
+        candidates = [
+            device.device
+            for device in ports
+            if "usbmodem" in device.device
+            or "usbserial" in device.device
+        ]
+
+        if len(candidates) == 1:
+            port = candidates[0]
+
+        elif len(candidates) > 1:
+            print("Multiple devices found. Set ARDUINO_PORT.")
+            return False
+
+    if port is None:
+        print("Arduino not found. Virtual mode active.")
+        return False
+
+    try:
+
+        arduino = serial.Serial(
+            port,
+            BAUD_RATE,
+            timeout=0,
+            write_timeout=0.1
+        )
+
+        time.sleep(2)
+        arduino.reset_input_buffer()
+
+        print(f"Arduino connected: {port}")
+
+        return True
+
+    except (serial.SerialException, OSError) as error:
+
+        print(f"Arduino connection failed: {error}")
+
+        arduino = None
+
+        return False
+
+
+def send_servo_angles(angles):
+
+    global last_send_time, arduino
+
+    if not HARDWARE_ENABLED:
+        return
+
+    current_time = time.monotonic()
+
+    if current_time - last_send_time < 1 / UPDATE_RATE:
+        return
+
+    if not connect_arduino():
+        return
+
+    angles = np.asarray(angles, dtype=float)
+
+    if angles.shape != (10,) or not np.all(np.isfinite(angles)):
+        return
+
+    # Apply physical servo calibration
+    physical_angles = (
+        90
+        + (angles - 90) * SERVO_DIRECTIONS
+        + SERVO_OFFSETS
+    )
+
+    physical_angles = np.clip(
+        physical_angles,
+        SERVO_MIN,
+        SERVO_MAX
+    )
+
+    physical_angles = np.rint(
+        physical_angles
+    ).astype(int)
+
+    command = ",".join(
+        map(str, physical_angles)
+    ) + "\n"
+
+    try:
+
+        # Clear previous Arduino responses
+        if arduino.in_waiting:
+            arduino.read(arduino.in_waiting)
+
+        arduino.write(command.encode("ascii"))
+
+        last_send_time = time.monotonic()
+
+        print("Servos:", physical_angles.tolist())
+
+    except (serial.SerialException, OSError) as error:
+
+        print(f"Serial error: {error}")
+
+        close_arduino()
+
+
+def close_arduino():
+
+    global arduino
+
+    if arduino is not None:
+
+        try:
+            arduino.close()
+        except (serial.SerialException, OSError):
+            pass
+
+        arduino = None
+
+
+atexit.register(close_arduino)
+
+
+# ==========================================
+# FACIAL BLENDSHAPE MAPPING
+# ==========================================
 
 def map_blendshapes(scores):
 
-    # Individual feature sensitivity
     def get(name):
 
         if name.startswith("brow"):
@@ -44,6 +235,7 @@ def map_blendshapes(scores):
             sensitivity = 2.0
 
         deadzone = 0.03
+
         raw_score = scores.get(name, 0)
 
         adjusted_score = max(
@@ -55,62 +247,62 @@ def map_blendshapes(scores):
             0, 1
         )
 
-    # Servo 1: Left eyebrow
+    # Channel 0: Left eyebrow
     left_brow = (
         90
         + get("browOuterUpLeft") * 50
         - get("browDownLeft") * 35
     )
 
-    # Servo 2: Right eyebrow
+    # Channel 1: Right eyebrow
     right_brow = (
         90
         + get("browOuterUpRight") * 50
         - get("browDownRight") * 35
     )
 
-    # Servo 3: Left mouth
+    # Channel 2: Left mouth
     left_mouth = (
         90
         + get("mouthSmileLeft") * 50
         - get("mouthFrownLeft") * 30
     )
 
-    # Servo 4: Right mouth
+    # Channel 3: Right mouth
     right_mouth = (
         90
         + get("mouthSmileRight") * 50
         - get("mouthFrownRight") * 30
     )
 
-    # Servo 5: Jaw
+    # Channel 4: Jaw
     jaw = 90 + get("jawOpen") * 60
 
-    # Servo 6: Left eye
+    # Channel 5: Left eye
     left_eye = (
         90
         + get("eyeLookInLeft") * 40
         - get("eyeLookOutLeft") * 40
     )
 
-    # Servo 7: Right eye
+    # Channel 6: Right eye
     right_eye = (
         90
         + get("eyeLookOutRight") * 40
         - get("eyeLookInRight") * 40
     )
 
-    # Servo 8: Left eyelid
+    # Channel 7: Left eyelid
     left_eyelid = (
         90 + get("eyeBlinkLeft") * 60
     )
 
-    # Servo 9: Right eyelid
+    # Channel 8: Right eyelid
     right_eyelid = (
         90 + get("eyeBlinkRight") * 60
     )
 
-    # Servo 10: Vertical gaze
+    # Channel 9: Vertical gaze
     look_up = (
         get("eyeLookUpLeft")
         + get("eyeLookUpRight")
@@ -125,7 +317,6 @@ def map_blendshapes(scores):
         90 + look_up * 40 - look_down * 40
     )
 
-    # Combine all 10 servo angles
     angles = np.array([
         left_brow,
         right_brow,
@@ -139,9 +330,12 @@ def map_blendshapes(scores):
         vertical_gaze
     ], dtype=float)
 
-    # Return all 10 angles
     return np.clip(angles, 45, 150)
 
+
+# ==========================================
+# MOVEMENT SMOOTHING
+# ==========================================
 
 def smooth_angles(current, target):
 
@@ -158,4 +352,12 @@ def smooth_angles(current, target):
         0.65   # Vertical gaze
     ])
 
-    return current + alpha * (target - current)
+    smoothed = current + alpha * (target - current)
+
+    # Send the smoothed angles to Arduino
+    send_servo_angles(smoothed)
+
+    # Keep the virtual dashboard working
+    return smoothed
+
+    
