@@ -53,10 +53,9 @@ SERVO_DIRECTIONS = np.array([
     1, 1, 1, 1, 1
 ])
 
-# Conservative initial hardware limits
-SERVO_MIN = np.array([70] * 10)
-SERVO_MAX = np.array([110] * 10)
 
+SERVO_MIN = np.array([0] * 10)
+SERVO_MAX = np.array([180] * 10)
 
 # ==========================================
 # SERIAL COMMUNICATION
@@ -214,7 +213,7 @@ def map_blendshapes(scores):
     def get(name):
 
         if name.startswith("brow"):
-            sensitivity = 3.0
+            sensitivity = 2.0
 
         elif name.startswith("mouthSmile"):
             sensitivity = 2.5
@@ -247,59 +246,57 @@ def map_blendshapes(scores):
             0, 1
         )
 
-    # Channel 0: Left eyebrow
     left_brow = (
-        90
-        + get("browOuterUpLeft") * 50
-        - get("browDownLeft") * 35
-    )
+    90
+    + get("browOuterUpLeft") * 90
+    - get("browDownLeft") * 90
+)
 
-    # Channel 1: Right eyebrow
     right_brow = (
-        90
-        + get("browOuterUpRight") * 50
-        - get("browDownRight") * 35
-    )
+    90
+    + get("browOuterUpRight") * 90
+    - get("browDownRight") * 90
+)
 
     # Channel 2: Left mouth
     left_mouth = (
         90
-        + get("mouthSmileLeft") * 50
-        - get("mouthFrownLeft") * 30
+        + get("mouthSmileLeft") * 90
+        - get("mouthFrownLeft") * 90
     )
 
     # Channel 3: Right mouth
     right_mouth = (
         90
-        + get("mouthSmileRight") * 50
-        - get("mouthFrownRight") * 30
+        + get("mouthSmileRight") * 90
+        - get("mouthFrownRight") * 90
     )
 
     # Channel 4: Jaw
-    jaw = 90 + get("jawOpen") * 60
+    jaw = 90 + get("jawOpen") * 90
 
     # Channel 5: Left eye
     left_eye = (
         90
-        + get("eyeLookInLeft") * 40
-        - get("eyeLookOutLeft") * 40
+        + get("eyeLookInLeft") * 90
+        - get("eyeLookOutLeft") * 90
     )
 
     # Channel 6: Right eye
     right_eye = (
         90
-        + get("eyeLookOutRight") * 40
-        - get("eyeLookInRight") * 40
+        + get("eyeLookOutRight") * 90
+        - get("eyeLookInRight") * 90
     )
 
     # Channel 7: Left eyelid
     left_eyelid = (
-        90 + get("eyeBlinkLeft") * 60
+        90 + get("eyeBlinkLeft") * 90
     )
 
     # Channel 8: Right eyelid
     right_eyelid = (
-        90 + get("eyeBlinkRight") * 60
+        90 + get("eyeBlinkRight") * 90
     )
 
     # Channel 9: Vertical gaze
@@ -314,7 +311,7 @@ def map_blendshapes(scores):
     ) / 2
 
     vertical_gaze = (
-        90 + look_up * 40 - look_down * 40
+        90 + look_up * 90 - look_down * 90
     )
 
     angles = np.array([
@@ -330,7 +327,7 @@ def map_blendshapes(scores):
         vertical_gaze
     ], dtype=float)
 
-    return np.clip(angles, 45, 150)
+    return np.clip(angles, 0, 180)
 
 
 # ==========================================
