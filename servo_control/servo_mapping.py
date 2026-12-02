@@ -6,10 +6,6 @@ import time
 import atexit
 
 
-# ==========================================
-# ARDUINO CONNECTION SETTINGS
-# ==========================================
-
 HARDWARE_ENABLED = True
 BAUD_RATE = 9600
 UPDATE_RATE = 15
@@ -22,21 +18,17 @@ last_send_time = 0
 last_connection_attempt = -float("inf")
 
 
-# ==========================================
-# SERVO CONFIGURATION
-# ==========================================
-
 SERVO_NAMES = [
     "Left Eyebrow",
     "Right Eyebrow",
     "Left Mouth",
     "Right Mouth",
     "Jaw",
-    "Left Eye",
-    "Right Eye",
-    "Left Eyelid",
-    "Right Eyelid",
-    "Vertical Gaze"
+    "Horizontal Gaze",
+    "Vertical Gaze",
+    "Shared Blinking",
+    "Unused",
+    "Unused"
 ]
 
 NEUTRAL_ANGLES = np.array([90.0] * 10)
@@ -54,13 +46,31 @@ SERVO_DIRECTIONS = np.array([
 ])
 
 
-SERVO_MIN = np.array([0] * 10)
-SERVO_MAX = np.array([180] * 10)
+SERVO_MIN = np.array([
+    45,   # Left eyebrow
+    45,   # Right eyebrow
+    45,   # Left mouth
+    45,   # Right mouth
+    0,   # Jaw
+    75,   # Horizontal gaze
+    75,   # Vertical gaze
+    75,   # Shared blinking
+    90,   # Unused
+    90    # Unused
+])
 
-# ==========================================
-# SERIAL COMMUNICATION
-# ==========================================
-
+SERVO_MAX = np.array([
+    135,  # Left eyebrow
+    135,  # Right eyebrow
+    150,  # Left mouth
+    150,  # Right mouth
+    180,  # Jaw
+    105,  # Horizontal gaze
+    105,  # Vertical gaze
+    105,  # Shared blinking
+    90,   # Unused
+    90    # Unused
+])
 def connect_arduino():
 
     global arduino, last_connection_attempt
@@ -147,6 +157,20 @@ def send_servo_angles(angles):
     if angles.shape != (10,) or not np.all(np.isfinite(angles)):
         return
 
+    # Convert 10 virtual channels to 8 physical servos
+    angles = np.array([
+        angles[0],                       # Left eyebrow
+        angles[1],                       # Right eyebrow
+        angles[2],                       # Left mouth
+        angles[3],                       # Right mouth
+        angles[4],                       # Jaw
+        (angles[5] + angles[6]) / 2,      # Horizontal gaze
+        angles[9],                       # Vertical gaze
+        max(angles[7], angles[8]) ,      # Shared blinking
+        90,                              # Spare
+        90                               # Spare
+    ], dtype=float)
+
     # Apply physical servo calibration
     physical_angles = (
         90
@@ -178,7 +202,13 @@ def send_servo_angles(angles):
 
         last_send_time = time.monotonic()
 
-        print("Servos:", physical_angles.tolist())
+        print({
+            name: int(angle)
+            for name, angle in zip(
+                SERVO_NAMES[:8],
+                physical_angles[:8]
+            )
+        })
 
     except (serial.SerialException, OSError) as error:
 
@@ -203,10 +233,6 @@ def close_arduino():
 
 atexit.register(close_arduino)
 
-
-# ==========================================
-# FACIAL BLENDSHAPE MAPPING
-# ==========================================
 
 def map_blendshapes(scores):
 
@@ -245,35 +271,36 @@ def map_blendshapes(scores):
             adjusted_score * sensitivity,
             0, 1
         )
-
+    
+ # Channel 0: Left Brow
     left_brow = (
     90
-    + get("browOuterUpLeft") * 90
-    - get("browDownLeft") * 90
+    + get("browOuterUpLeft") * 45
+    - get("browDownLeft") * 45
 )
-
+ # Channel 1: Right Brow
     right_brow = (
     90
-    + get("browOuterUpRight") * 90
-    - get("browDownRight") * 90
+    + get("browOuterUpRight") * 45
+    - get("browDownRight") * 45
 )
 
     # Channel 2: Left mouth
     left_mouth = (
         90
-        + get("mouthSmileLeft") * 90
-        - get("mouthFrownLeft") * 90
+        + get("mouthSmileLeft") * 60
+        - get("mouthFrownLeft") * 60
     )
 
     # Channel 3: Right mouth
     right_mouth = (
         90
-        + get("mouthSmileRight") * 90
-        - get("mouthFrownRight") * 90
+        + get("mouthSmileRight") * 60
+        - get("mouthFrownRight") * 60
     )
 
     # Channel 4: Jaw
-    jaw = 90 + get("jawOpen") * 90
+    jaw = 0 + get("jawOpen") * 180
 
     # Channel 5: Left eye
     left_eye = (
