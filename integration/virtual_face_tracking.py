@@ -111,9 +111,8 @@ try:
         )
 
         virtual_face = draw_face(
-            angles, status
+            angles, status, mood=expression
         )
-
 
         webcam = frame.copy()
 
@@ -136,73 +135,34 @@ try:
 
         webcam = cv2.flip(webcam, 1)
 
-        # Match webcam height to virtual face
+        # Give the webcam labels their own space outside the video.
         height = virtual_face.shape[0]
-
-        scale = height / webcam.shape[0]
-
-        width = int(webcam.shape[1] * scale)
-
-        webcam = cv2.resize(
-            webcam, (width, height)
+        header_height = 75
+        footer_height = 60
+        video_height = height - header_height - footer_height
+        width = round(webcam.shape[1] * video_height / webcam.shape[0])
+        webcam = cv2.resize(webcam, (width, video_height))
+        webcam = cv2.copyMakeBorder(
+            webcam, header_height, footer_height, 0, 0,
+            cv2.BORDER_CONSTANT, value=(34, 29, 25)
         )
 
-
-        # ==================================
-        # DASHBOARD LABELS
-        # ==================================
-
-        cv2.putText(
-            webcam,
-            "LIVE WEBCAM",
-            (20, 35),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.8,
-            (100, 255, 180),
-            2
+        connected = servos.arduino is not None and servos.arduino.is_open
+        hardware_status = "Arduino connected" if connected else "Virtual mode"
+        hardware_color = (150, 225, 160) if connected else (120, 205, 250)
+        labels = (
+            ("LIVE WEBCAM", 37, 0.65, (225, 232, 240)),
+            (f"Expression: {expression}", 62, 0.55, (225, 232, 240)),
+            (hardware_status, height - 34, 0.55, hardware_color),
+            ("L  Toggle landmarks   Q  Quit", height - 12, 0.5, (225, 232, 240)),
         )
+        for label, y, font_scale, color in labels:
+            cv2.putText(
+                webcam, label, (20, y), cv2.FONT_HERSHEY_SIMPLEX,
+                font_scale, color, 1, cv2.LINE_AA
+            )
 
-        # Display detected expression
-        cv2.putText(
-            webcam,
-            f"Expression: {expression}",
-            (20, 75),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.85,
-            (255, 255, 255),
-            2
-        )
-
-        # Check Arduino connection
-        connected = (
-            servos.arduino is not None
-            and servos.arduino.is_open
-        )
-
-        if connected:
-
-            hardware_status = "Arduino Connected"
-            hardware_color = (100, 255, 100)
-
-        else:
-
-            hardware_status = "Virtual Mode"
-            hardware_color = (0, 200, 255)
-
-        cv2.putText(
-            webcam,
-            hardware_status,
-            (20, height - 25),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.65,
-            hardware_color,
-            2
-        )
-
-        dashboard = np.hstack([
-            webcam,
-            virtual_face
-        ])
+        dashboard = np.hstack((webcam, virtual_face))
 
         display_width = 1200
 

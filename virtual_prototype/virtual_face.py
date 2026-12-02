@@ -26,9 +26,9 @@ EXPRESSIONS = {
 }
 
 
-def draw_face(angles, expression="Live Tracking"):
+def draw_face(angles, expression="Live Tracking", *, mood=None):
 
-    canvas = np.full((650, 560, 3), 30, dtype=np.uint8)
+    canvas = np.full((650, 560, 3), (34, 29, 25), dtype=np.uint8)
 
     (
         left_brow, right_brow,
@@ -36,35 +36,38 @@ def draw_face(angles, expression="Live Tracking"):
         jaw, left_eye, right_eye,
         left_lid, right_lid,
         vertical_gaze
-    ) = angles
+    ) = np.clip((np.asarray(angles, dtype=float) - 90) / 90, -1, 1)
+
+    angry = (mood or expression).lower() in ("anger", "angry")
 
     # Main face panel
     cv2.ellipse(
         canvas, (280, 310), (190, 260),
-        0, 0, 360, (210, 210, 210), -1
+        0, 0, 360, (218, 225, 232), -1, cv2.LINE_AA
     )
 
-    # Draw eyebrows
-    for x, angle, direction in [
-        (200, left_brow, -1),
-        (360, right_brow, 1)
+    # Convert servo travel to vertical motion and a slight mirrored tilt.
+    brow_x = np.linspace(-40, 40, 21)
+    brow_arch = 6 * (brow_x / 40) ** 2
+    for x, travel, direction in [
+        (200, left_brow, 1),
+        (360, right_brow, -1)
     ]:
-        theta = np.radians((angle - 90) * direction)
-
-        y = int(165 - (angle - 90) * 0.4)
-
-        dx = int(40 * np.cos(theta))
-        dy = int(40 * np.sin(theta))
-
-        cv2.line(
-            canvas, (x-dx, y-dy),
-            (x+dx, y+dy), (40,40,40), 10
-        )
+        y = 169 - travel * (24 if travel > 0 else 10)
+        # A lowered brow slopes down toward the nose.
+        tilt = direction * (travel * 0.18 + max(0, -travel) * 0.55)
+        if angry:
+            tilt += direction * 0.16
+        brow = np.rint(np.column_stack((
+            x + brow_x,
+            y + brow_arch + brow_x * tilt
+        ))).astype(np.int32)
+        cv2.polylines(canvas, [brow], False, (45, 40, 38), 8, cv2.LINE_AA)
 
     # Eyes, pupils and eyelids
-    for x, eye_angle, lid_angle in [
-        (200, left_eye, left_lid),
-        (360, right_eye, right_lid)
+    for x, gaze, lid, direction in [
+        (200, left_eye, left_lid, 1),
+        (360, right_eye, right_lid, -1)
     ]:
 
         eye_layer = canvas.copy()
@@ -74,29 +77,35 @@ def draw_face(angles, expression="Live Tracking"):
             0, 0, 360, (255,255,255), -1
         )
 
-        pupil_x = int(x + (eye_angle - 90) * 0.5)
-        pupil_y = int(235 - (vertical_gaze - 90) * 0.3)
+        pupil_x = round(x + gaze * 23)
+        pupil_y = round(235 - vertical_gaze * 11)
 
         cv2.circle(
             eye_layer, (pupil_x, pupil_y),
-            17, (100,130,150), -1
+            14, (100,130,150), -1
         )
 
         cv2.circle(
             eye_layer, (pupil_x, pupil_y),
-            9, (25,25,25), -1
+            8, (25,25,25), -1
         )
 
         # Eyelid closing amount
-        blink = np.clip((lid_angle - 90) / 60, 0, 1)
-        lid_height = int(blink * 60)
+        # Ignore tiny lid movements and keep a full blink at 150 degrees.
+        blink = np.clip((lid - 0.03) / (2 / 3 - 0.03), 0, 1)
+        lid_y = round(205 + blink * 60)
+        squint = round(13 * (1 - blink)) if angry else 0
 
-        cv2.rectangle(
-            eye_layer,
-            (x-45, 205),
-            (x+45, 205+lid_height),
-            (165,165,165), -1
-        )
+        if lid_y > 205 or squint:
+            eyelid = np.array([
+                (x - 45, 205),
+                (x + 45, 205),
+                (x + 45, lid_y + squint * (2 + direction)),
+                (x - 45, lid_y + squint * (2 - direction)),
+            ], dtype=np.int32)
+            cv2.fillConvexPoly(
+                eye_layer, eyelid, (175, 185, 195), cv2.LINE_AA
+            )
 
         # Clip pupils and eyelids to eye shape
         mask = np.zeros(canvas.shape[:2], dtype=np.uint8)
@@ -114,26 +123,26 @@ def draw_face(angles, expression="Live Tracking"):
         (130,130,130), 3
     )
 
-    # Mouth corners and jaw
-    left_y = int(395 - (left_mouth - 90) * 0.8)
-    right_y = int(395 - (right_mouth - 90) * 0.8)
-    jaw_y = int(410 + max(0, jaw - 90) * 1.6)
+    # Jaw opening rounds the mouth unless the corners are pulled into a smile.
+    jaw_open = max(0, jaw)
+    smile = max(0, (left_mouth + right_mouth) / 2)
+    roundness = 0 if angry else min(1, jaw_open * 1.5) * (1 - smile)
+    half_width = 88 - 55 * roundness
+    half_height = 1 + 48 * jaw_open
+    center_y = 395 + 18 * roundness
 
-    t = np.linspace(0, 1, 60)
+    phase = np.linspace(0, np.pi, 60)
+    horizontal = -np.cos(phase)
+    curve = np.sin(phase)
+    x = 280 + half_width * horizontal
 
-    upper = np.column_stack((
-        180 + 200*t,
-        (1-t)**2 * left_y
-        + 2*t*(1-t)*395
-        + t**2 * right_y
+    left_y = center_y - left_mouth * 36 * (1 - roundness)
+    right_y = center_y - right_mouth * 36 * (1 - roundness)
+    baseline = np.interp(horizontal, (-1, 0, 1), (
+        left_y, center_y - 12 if angry else center_y, right_y
     ))
-
-    lower = np.column_stack((
-        180 + 200*t,
-        (1-t)**2 * left_y
-        + 2*t*(1-t)*jaw_y
-        + t**2 * right_y
-    ))
+    upper = np.column_stack((x, baseline - half_height * curve))
+    lower = np.column_stack((x, baseline + half_height * curve))
 
     mouth = np.vstack(
         (upper, lower[::-1])
@@ -143,26 +152,26 @@ def draw_face(angles, expression="Live Tracking"):
 
     cv2.polylines(
         canvas, [mouth], True,
-        (100,100,220), 4
+        (100,100,220), 4, cv2.LINE_AA
     )
 
-      
     cv2.putText(
         canvas,
-        "INIT Build: Hardware Team",
-        (85, 40),
+        "VIRTUAL FACE",
+        (20, 37),
         cv2.FONT_HERSHEY_SIMPLEX,
-        0.85,
-        (100, 255, 180),
-        2
+        0.65,
+        (225, 232, 240),
+        1,
+        cv2.LINE_AA
     )
 
     # Tracking status
     text_size = cv2.getTextSize(
         expression,
         cv2.FONT_HERSHEY_SIMPLEX,
-        0.8,
-        2
+        0.7,
+        1
     )[0]
 
     text_x = (canvas.shape[1] - text_size[0]) // 2
@@ -170,11 +179,12 @@ def draw_face(angles, expression="Live Tracking"):
     cv2.putText(
         canvas,
         expression,
-        (text_x, 605),
+        (text_x, 622),
         cv2.FONT_HERSHEY_SIMPLEX,
-        0.8,
-        (100, 255, 180),
-        2
+        0.7,
+        (225, 232, 240),
+        1,
+        cv2.LINE_AA
     )
 
     return canvas
