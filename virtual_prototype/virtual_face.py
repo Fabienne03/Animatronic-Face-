@@ -26,7 +26,7 @@ EXPRESSIONS = {
 }
 
 
-def draw_face(angles, expression="Live Tracking", *, mood=None):
+def draw_face(angles, expression="Live Tracking", *, mood=None, blendshapes=None):
 
     canvas = np.full((650, 560, 3), (34, 29, 25), dtype=np.uint8)
 
@@ -127,8 +127,11 @@ def draw_face(angles, expression="Live Tracking", *, mood=None):
     jaw_open = max(0, jaw)
     smile = max(0, (left_mouth + right_mouth) / 2)
     roundness = 0 if angry else min(1, jaw_open * 1.5) * (1 - smile)
-    half_width = 88 - 55 * roundness
-    half_height = 1 + 48 * jaw_open
+    scores = blendshapes or {}
+    pucker = np.clip((scores.get("mouthPucker", 0) - 0.018) * 3.6, 0, 1)
+    pout = pucker * max(0, 1 - jaw_open * 1.5) * (1 - smile)
+    half_width = 88 - 55 * roundness - 30 * pout
+    half_height = 1 + 48 * jaw_open + 3 * pout
     center_y = 395 + 18 * roundness
 
     phase = np.linspace(0, np.pi, 60)
@@ -136,10 +139,21 @@ def draw_face(angles, expression="Live Tracking", *, mood=None):
     curve = np.sin(phase)
     x = 280 + half_width * horizontal
 
-    left_y = center_y - left_mouth * 36 * (1 - roundness)
-    right_y = center_y - right_mouth * 36 * (1 - roundness)
+    corner_offsets = []
+    frown_strength = 0
+    for side, travel in (("Left", left_mouth), ("Right", right_mouth)):
+        # Capture subtle frowns even below the servo mapping's dead zone.
+        frown_score = scores.get(f"mouthFrown{side}", 0)
+        smile_score = scores.get(f"mouthSmile{side}", 0)
+        early_frown = np.clip((frown_score - smile_score - 0.006) * 8.5, 0, 1)
+        frown = np.clip(max(-travel * 1.25, early_frown), 0, 1)
+        frown_strength = max(frown_strength, frown)
+        corner_offsets.append((frown - max(0, travel)) * 36)
+
+    left_y, right_y = center_y + np.asarray(corner_offsets) * (1 - roundness) + 9 * pout
+    arch = max(12 if angry else 0, 8 * frown_strength * (1 - roundness), 5 * pout)
     baseline = np.interp(horizontal, (-1, 0, 1), (
-        left_y, center_y - 12 if angry else center_y, right_y
+        left_y, center_y - arch, right_y
     ))
     upper = np.column_stack((x, baseline - half_height * curve))
     lower = np.column_stack((x, baseline + half_height * curve))

@@ -104,6 +104,7 @@ try:
 
         else:
 
+            scores = {}
             target = servos.NEUTRAL_ANGLES.copy()
 
             expression = "No Face Detected"
@@ -115,7 +116,7 @@ try:
         )
 
         virtual_face = draw_face(
-            angles, status, mood=expression
+            angles, status, mood=expression, blendshapes=scores
         )
 
         webcam = frame.copy()
