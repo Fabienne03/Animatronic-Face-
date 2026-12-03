@@ -53,7 +53,7 @@ def draw_face(angles, expression="Live Tracking", *, mood=None, blendshapes=None
         (200, left_brow, 1),
         (360, right_brow, -1)
     ]:
-        y = 169 - travel * (24 if travel > 0 else 10)
+        y = 169 - travel * (30 if travel > 0 else 13)
         # A lowered brow slopes down toward the nose.
         tilt = direction * (travel * 0.18 + max(0, -travel) * 0.55)
         if angry:
@@ -129,7 +129,8 @@ def draw_face(angles, expression="Live Tracking", *, mood=None, blendshapes=None
     roundness = 0 if angry else min(1, jaw_open * 1.5) * (1 - smile)
     scores = blendshapes or {}
     pucker = np.clip((scores.get("mouthPucker", 0) - 0.018) * 3.6, 0, 1)
-    pout = pucker * max(0, 1 - jaw_open * 1.5) * (1 - smile)
+    lower_lip_raise = np.clip((scores.get("mouthShrugLower", 0) - 0.06) * 3.6, 0, 1)
+    pout = max(pucker, lower_lip_raise) * max(0, 1 - jaw_open * 1.5) * (1 - smile)
     half_width = 88 - 55 * roundness - 30 * pout
     half_height = 1 + 48 * jaw_open + 3 * pout
     center_y = 395 + 18 * roundness
@@ -150,13 +151,13 @@ def draw_face(angles, expression="Live Tracking", *, mood=None, blendshapes=None
         frown_strength = max(frown_strength, frown)
         corner_offsets.append((frown - max(0, travel)) * 36)
 
-    left_y, right_y = center_y + np.asarray(corner_offsets) * (1 - roundness) + 9 * pout
+    left_y, right_y = center_y + np.asarray(corner_offsets) * (1 - roundness) + 18 * pout
     arch = max(12 if angry else 0, 8 * frown_strength * (1 - roundness), 5 * pout)
     baseline = np.interp(horizontal, (-1, 0, 1), (
         left_y, center_y - arch, right_y
     ))
     upper = np.column_stack((x, baseline - half_height * curve))
-    lower = np.column_stack((x, baseline + half_height * curve))
+    lower = np.column_stack((x, baseline + (half_height + 6 * pout) * curve))
 
     mouth = np.vstack(
         (upper, lower[::-1])
