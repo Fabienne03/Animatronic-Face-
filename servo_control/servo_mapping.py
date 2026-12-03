@@ -236,94 +236,105 @@ atexit.register(close_arduino)
 
 def map_blendshapes(scores):
 
-    def get(name):
+    def get(name, deadzone=None, sensitivity=None):
+        if sensitivity is None:
+            if name.startswith("brow"):
+                sensitivity = 2.6
 
-        if name.startswith("brow"):
-            sensitivity = 2.0
+            elif name.startswith("mouthSmile"):
+                sensitivity = 2.5
 
-        elif name.startswith("mouthSmile"):
-            sensitivity = 2.5
+            elif name.startswith("mouthFrown"):
+                sensitivity = 3.5
 
-        elif name.startswith("mouthFrown"):
-            sensitivity = 3.5
+            elif name.startswith("jaw"):
+                sensitivity = 2.4
 
-        elif name.startswith("jaw"):
-            sensitivity = 1.8
+            elif name.startswith("eyeBlink"):
+                sensitivity = 1.5
 
-        elif name.startswith("eyeBlink"):
-            sensitivity = 1.4
+            elif name.startswith("eyeLook"):
+                sensitivity = 1.8
 
-        elif name.startswith("eyeLook"):
-            sensitivity = 2.0
+            else:
+                sensitivity = 2.0
 
-        else:
-            sensitivity = 2.0
+        if deadzone is None:
+            # Higher deadzone around glasses/eyes/brows reduces frame & glare noise
+            if name.startswith("brow"):
+                deadzone = 0.06
+            elif name.startswith("eye"):
+                deadzone =0.09
+            else:
+                deadzone = 0.04
+        deadzone = float(deadzone)
 
-        deadzone = 0.03
-
-        raw_score = scores.get(name, 0)
+        raw_score = float(scores.get(name, 0) or 0)
 
         adjusted_score = max(
             0, raw_score - deadzone
         )
 
-        return np.clip(
-            adjusted_score * sensitivity,
-            0, 1
+        return float(
+            np.clip(
+                adjusted_score * sensitivity,
+                0,
+                1,
+            )
         )
-    
- # Channel 0: Left Brow
+
+    left_brow_up = max(get("browOuterUpLeft"), 0.7 * get("browInnerUp"))
     left_brow = (
-    90
-    + get("browOuterUpLeft") * 45
-    - get("browDownLeft") * 45
-)
- # Channel 1: Right Brow
+        90
+        + left_brow_up * 45
+        - get("browDownLeft") * 35
+    )
+    right_brow_up = max(get("browOuterUpRight"), 0.7 * get("browInnerUp"))
     right_brow = (
-    90
-    + get("browOuterUpRight") * 45
-    - get("browDownRight") * 45
-)
+        90
+        + right_brow_up * 45
+        - get("browDownRight") * 35
+    )
 
     # Channel 2: Left mouth
     left_mouth = (
         90
-        + get("mouthSmileLeft") * 60
-        - get("mouthFrownLeft") * 60
+        + get("mouthSmileLeft") * 50
+        - get("mouthFrownLeft") * 35
     )
 
     # Channel 3: Right mouth
     right_mouth = (
         90
-        + get("mouthSmileRight") * 60
-        - get("mouthFrownRight") * 60
+        + get("mouthSmileRight") * 50
+        - get("mouthFrownRight") * 35
     )
 
     # Channel 4: Jaw
-    jaw = 0 + get("jawOpen") * 180
+    jaw = 90 + get("jawOpen") * 60
 
     # Channel 5: Left eye
     left_eye = (
         90
-        + get("eyeLookInLeft") * 90
-        - get("eyeLookOutLeft") * 90
+        + get("eyeLookInLeft") * 40
+        - get("eyeLookOutLeft") * 40
     )
 
     # Channel 6: Right eye
     right_eye = (
         90
-        + get("eyeLookOutRight") * 90
-        - get("eyeLookInRight") * 90
+        + get("eyeLookOutRight") * 40
+        - get("eyeLookInRight") * 40
     )
 
     # Channel 7: Left eyelid
     left_eyelid = (
-        90 + get("eyeBlinkLeft") * 90
+        90 + get("eyeBlinkLeft") * 60
     )
 
     # Channel 8: Right eyelid
     right_eyelid = (
-        90 + get("eyeBlinkRight") * 90
+        90 + get("eyeBlinkRight") * 60
     )
 
     # Channel 9: Vertical gaze
@@ -338,7 +349,7 @@ def map_blendshapes(scores):
     ) / 2
 
     vertical_gaze = (
-        90 + look_up * 90 - look_down * 90
+        90 + look_up * 40 - look_down * 40
     )
 
     angles = np.array([
@@ -354,7 +365,7 @@ def map_blendshapes(scores):
         vertical_gaze
     ], dtype=float)
 
-    return np.clip(angles, 0, 180)
+    return np.clip(angles, 45, 150)
 
 
 # ==========================================
@@ -364,16 +375,16 @@ def map_blendshapes(scores):
 def smooth_angles(current, target):
 
     alpha = np.array([
-        0.50,  # Left eyebrow
-        0.50,  # Right eyebrow
+        0.35,  # Left eyebrow
+        0.35,  # Right eyebrow
         0.55,  # Left mouth
         0.55,  # Right mouth
-        0.60,  # Jaw
-        0.65,  # Left eye
-        0.65,  # Right eye
-        0.95,  # Left eyelid
-        0.95,  # Right eyelid
-        0.65   # Vertical gaze
+        0.65,  # Jaw
+        0.50,  # Left eye
+        0.50,  # Right eye
+        0.60,  # Left eyelid
+        0.60,  # Right eyelid
+        0.50   # Vertical gaze
     ])
 
     smoothed = current + alpha * (target - current)

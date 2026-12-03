@@ -21,13 +21,17 @@ MODEL_PATH = str(
     ROOT / "models" / "face_landmarker.task"
 )
 
+# MediaPipe configuration
 options = mp.tasks.vision.FaceLandmarkerOptions(
     base_options=mp.tasks.BaseOptions(
         model_asset_path=MODEL_PATH
     ),
     running_mode=mp.tasks.vision.RunningMode.VIDEO,
     output_face_blendshapes=True,
-    num_faces=1
+    num_faces=1,
+    min_face_detection_confidence=0.3,
+    min_face_presence_confidence=0.3,
+    min_tracking_confidence=0.3,
 )
 
 landmarker = (
