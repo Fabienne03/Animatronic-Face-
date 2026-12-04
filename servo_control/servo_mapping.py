@@ -284,8 +284,8 @@ def map_blendshapes(scores):
 
     left_brow = (
         90
-        + left_brow_up * 45
-        - get("browDownLeft") * 90
+        + left_brow_up * 100
+        - get("browDownLeft") * 145
     )
 
     # Channel 1: Right eyebrow
@@ -296,8 +296,8 @@ def map_blendshapes(scores):
 
     right_brow = (
         90
-        + right_brow_up * 45
-        - get("browDownRight") * 90
+        + right_brow_up * 100
+        - get("browDownRight") * 145
     )
 
     # Channel 2: Left mouth
