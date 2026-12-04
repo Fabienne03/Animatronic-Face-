@@ -24,52 +24,60 @@ SERVO_NAMES = [
     "Left Mouth",
     "Right Mouth",
     "Jaw",
-    "Horizontal Gaze",
-    "Vertical Gaze",
-    "Shared Blinking",
-    "Unused",
-    "Unused"
+    "Left Eye Horizontal",
+    "Left Eye Vertical",
+    "Left Eyelid",
+    "Right Eye Horizontal",
+    "Right Eye Vertical",
+    "Right Eyelid"
 ]
 
-NEUTRAL_ANGLES = np.array([90.0] * 10)
+NUM_SERVOS = len(SERVO_NAMES)
+
+NEUTRAL_ANGLES = np.array([90.0] * NUM_SERVOS)
 
 # Individual physical servo adjustments
 SERVO_OFFSETS = np.array([
-    0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0
+    0, 0,       # Eyebrows
+    0, 0, 0,    # Mouth and jaw
+    0, 0, 0,    # Left eye
+    0, 0, 0     # Right eye
 ])
 
 # Change 1 to -1 to reverse a servo
 SERVO_DIRECTIONS = np.array([
-    1, 1, 1, 1, 1,
-    1, 1, 1, 1, 1
+    1, 1,       # Eyebrows
+    1, 1, 1,    # Mouth and jaw
+    1, 1, 1,    # Left eye
+    1, 1, 1     # Right eye
 ])
 
-
 SERVO_MIN = np.array([
-    45,   # Left eyebrow
-    45,   # Right eyebrow
+    0,    # Left eyebrow
+    0,    # Right eyebrow
     45,   # Left mouth
     45,   # Right mouth
-    0,   # Jaw
-    75,   # Horizontal gaze
-    75,   # Vertical gaze
-    75,   # Shared blinking
-    90,   # Unused
-    90    # Unused
+    0,    # Jaw
+    75,   # Left eye horizontal
+    75,   # Left eye vertical
+    75,   # Left eyelid
+    75,   # Right eye horizontal
+    75,   # Right eye vertical
+    75    # Right eyelid
 ])
 
 SERVO_MAX = np.array([
-    135,  # Left eyebrow
-    135,  # Right eyebrow
+    180,  # Left eyebrow
+    180,  # Right eyebrow
     150,  # Left mouth
     150,  # Right mouth
     180,  # Jaw
-    105,  # Horizontal gaze
-    105,  # Vertical gaze
-    105,  # Shared blinking
-    90,   # Unused
-    90    # Unused
+    105,  # Left eye horizontal
+    105,  # Left eye vertical
+    105,  # Left eyelid
+    105,  # Right eye horizontal
+    105,  # Right eye vertical
+    105   # Right eyelid
 ])
 def connect_arduino():
 
@@ -154,30 +162,19 @@ def send_servo_angles(angles):
 
     angles = np.asarray(angles, dtype=float)
 
-    if angles.shape != (10,) or not np.all(np.isfinite(angles)):
+    # Validate all 11 servo channels
+    if angles.shape != (NUM_SERVOS,) or not np.all(np.isfinite(angles)):
+        print(f"Invalid servo angles: {angles.shape}")
         return
 
-    # Convert 10 virtual channels to 8 physical servos
-    angles = np.array([
-        angles[0],                       # Left eyebrow
-        angles[1],                       # Right eyebrow
-        angles[2],                       # Left mouth
-        angles[3],                       # Right mouth
-        angles[4],                       # Jaw
-        (angles[5] + angles[6]) / 2,      # Horizontal gaze
-        angles[9],                       # Vertical gaze
-        max(angles[7], angles[8]) ,      # Shared blinking
-        90,                              # Spare
-        90                               # Spare
-    ], dtype=float)
-
-    # Apply physical servo calibration
+    # Apply individual physical servo calibration
     physical_angles = (
         90
         + (angles - 90) * SERVO_DIRECTIONS
         + SERVO_OFFSETS
     )
 
+    # Apply individual movement limits
     physical_angles = np.clip(
         physical_angles,
         SERVO_MIN,
@@ -188,6 +185,7 @@ def send_servo_angles(angles):
         physical_angles
     ).astype(int)
 
+    # Send all 11 servo angles to Arduino
     command = ",".join(
         map(str, physical_angles)
     ) + "\n"
@@ -202,11 +200,12 @@ def send_servo_angles(angles):
 
         last_send_time = time.monotonic()
 
+        # Display all 11 servo angles
         print({
             name: int(angle)
             for name, angle in zip(
-                SERVO_NAMES[:8],
-                physical_angles[:8]
+                SERVO_NAMES,
+                physical_angles
             )
         })
 
@@ -215,7 +214,6 @@ def send_servo_angles(angles):
         print(f"Serial error: {error}")
 
         close_arduino()
-
 
 def close_arduino():
 
@@ -237,6 +235,7 @@ atexit.register(close_arduino)
 def map_blendshapes(scores):
 
     def get(name, deadzone=None, sensitivity=None):
+
         if sensitivity is None:
             if name.startswith("brow"):
                 sensitivity = 2.6
@@ -260,40 +259,45 @@ def map_blendshapes(scores):
                 sensitivity = 2.0
 
         if deadzone is None:
-            # Higher deadzone around glasses/eyes/brows reduces frame & glare noise
             if name.startswith("brow"):
                 deadzone = 0.06
             elif name.startswith("eye"):
-                deadzone =0.09
+                deadzone = 0.09
             else:
                 deadzone = 0.04
+
         deadzone = float(deadzone)
 
         raw_score = float(scores.get(name, 0) or 0)
 
-        adjusted_score = max(
-            0, raw_score - deadzone
-        )
+        adjusted_score = max(0, raw_score - deadzone)
 
         return float(
-            np.clip(
-                adjusted_score * sensitivity,
-                0,
-                1,
-            )
+            np.clip(adjusted_score * sensitivity, 0, 1)
         )
 
-    left_brow_up = max(get("browOuterUpLeft"), 0.7 * get("browInnerUp"))
+    # Channel 0: Left eyebrow
+    left_brow_up = max(
+        get("browOuterUpLeft"),
+        0.7 * get("browInnerUp")
+    )
+
     left_brow = (
         90
         + left_brow_up * 45
-        - get("browDownLeft") * 35
+        - get("browDownLeft") * 90
     )
-    right_brow_up = max(get("browOuterUpRight"), 0.7 * get("browInnerUp"))
+
+    # Channel 1: Right eyebrow
+    right_brow_up = max(
+        get("browOuterUpRight"),
+        0.7 * get("browInnerUp")
+    )
+
     right_brow = (
         90
         + right_brow_up * 45
-        - get("browDownRight") * 35
+        - get("browDownRight") * 90
     )
 
     # Channel 2: Left mouth
@@ -313,18 +317,22 @@ def map_blendshapes(scores):
     # Channel 4: Jaw
     jaw = 90 + get("jawOpen") * 60
 
-    # Channel 5: Left eye
-    left_eye = (
+    # ==========================================
+    # LEFT EYE - 3 SERVOS
+    # ==========================================
+
+    # Channel 5: Left eye horizontal
+    left_eye_horizontal = (
         90
         + get("eyeLookInLeft") * 40
         - get("eyeLookOutLeft") * 40
     )
 
-    # Channel 6: Right eye
-    right_eye = (
+    # Channel 6: Left eye vertical
+    left_eye_vertical = (
         90
-        + get("eyeLookOutRight") * 40
-        - get("eyeLookInRight") * 40
+        + get("eyeLookUpLeft") * 40
+        - get("eyeLookDownLeft") * 40
     )
 
     # Channel 7: Left eyelid
@@ -332,37 +340,42 @@ def map_blendshapes(scores):
         90 + get("eyeBlinkLeft") * 60
     )
 
-    # Channel 8: Right eyelid
+    # ==========================================
+    # RIGHT EYE - 3 SERVOS
+    # ==========================================
+
+    # Channel 8: Right eye horizontal
+    right_eye_horizontal = (
+        90
+        + get("eyeLookOutRight") * 40
+        - get("eyeLookInRight") * 40
+    )
+
+    # Channel 9: Right eye vertical
+    right_eye_vertical = (
+        90
+        + get("eyeLookUpRight") * 40
+        - get("eyeLookDownRight") * 40
+    )
+
+    # Channel 10: Right eyelid
     right_eyelid = (
         90 + get("eyeBlinkRight") * 60
     )
 
-    # Channel 9: Vertical gaze
-    look_up = (
-        get("eyeLookUpLeft")
-        + get("eyeLookUpRight")
-    ) / 2
-
-    look_down = (
-        get("eyeLookDownLeft")
-        + get("eyeLookDownRight")
-    ) / 2
-
-    vertical_gaze = (
-        90 + look_up * 40 - look_down * 40
-    )
-
+    # All 11 servo channels
     angles = np.array([
         left_brow,
         right_brow,
         left_mouth,
         right_mouth,
         jaw,
-        left_eye,
-        right_eye,
+        left_eye_horizontal,
+        left_eye_vertical,
         left_eyelid,
-        right_eyelid,
-        vertical_gaze
+        right_eye_horizontal,
+        right_eye_vertical,
+        right_eyelid
     ], dtype=float)
 
     return np.clip(angles, 45, 150)
@@ -380,12 +393,16 @@ def smooth_angles(current, target):
         0.55,  # Left mouth
         0.55,  # Right mouth
         0.65,  # Jaw
-        0.50,  # Left eye
-        0.50,  # Right eye
+        0.50,  # Left eye horizontal
+        0.50,  # Left eye vertical
         0.60,  # Left eyelid
-        0.60,  # Right eyelid
-        0.50   # Vertical gaze
+        0.50,  # Right eye horizontal
+        0.50,  # Right eye vertical
+        0.60   # Right eyelid
     ])
+
+    current = np.asarray(current, dtype=float)
+    target = np.asarray(target, dtype=float)
 
     smoothed = current + alpha * (target - current)
 
@@ -394,5 +411,3 @@ def smooth_angles(current, target):
 
     # Keep the virtual dashboard working
     return smoothed
-
-    

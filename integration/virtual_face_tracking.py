@@ -151,11 +151,6 @@ try:
             webcam, (width, height)
         )
 
-
-        # ==================================
-        # DASHBOARD LABELS
-        # ==================================
-
         cv2.putText(
             webcam,
             "LIVE WEBCAM",
