@@ -41,15 +41,17 @@ int SERVO_OFFSETS[8] = {
   0, 0
 };
 
+// Eye limits measured with servo_control/eye_range_test.py
+// Order: horizontal, vertical, eyelid
 int MIN_ANGLES[8] = {
-  75, 75, 75,  // Left eye
-  75, 75, 75,  // Right eye
-  40, 40       // Eyebrows
+  30, 5, 30,    // Left eye
+  40, 10, 80,   // Right eye
+  40, 40        // Eyebrows
 };
 
 int MAX_ANGLES[8] = {
-  105, 105, 105,  // Left eye
-  105, 105, 105,  // Right eye
+  180, 100, 180,  // Left eye
+  150, 100, 180,  // Right eye
   165, 165        // Eyebrows
 };
 

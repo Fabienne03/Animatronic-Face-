@@ -58,12 +58,12 @@ SERVO_MIN = np.array([
     45,   # Left mouth
     45,   # Right mouth
     0,    # Jaw
-    75,   # Left eye horizontal
-    75,   # Left eye vertical
-    75,   # Left eyelid
-    75,   # Right eye horizontal
-    75,   # Right eye vertical
-    75    # Right eyelid
+    30,   # Left eye horizontal
+    5,    # Left eye vertical
+    30,   # Left eyelid
+    40,   # Right eye horizontal
+    10,   # Right eye vertical
+    80    # Right eyelid
 ])
 
 SERVO_MAX = np.array([
@@ -72,13 +72,37 @@ SERVO_MAX = np.array([
     150,  # Left mouth
     150,  # Right mouth
     180,  # Jaw
-    105,  # Left eye horizontal
-    105,  # Left eye vertical
-    105,  # Left eyelid
-    105,  # Right eye horizontal
-    105,  # Right eye vertical
-    105   # Right eyelid
+    180,  # Left eye horizontal
+    100,  # Left eye vertical
+    180,  # Left eyelid
+    150,  # Right eye horizontal
+    100,  # Right eye vertical
+    180   # Right eyelid
 ])
+
+# Eye servos were installed at different angles, so each one has its own
+# resting angle and its own end for each direction. Measured with
+# servo_control/eye_range_test.py.
+#
+# channel: (rest, angle at full positive, angle at full negative, virtual span)
+# Positive means: look in (left eye) / look out (right eye), look up, close lid.
+# If a servo moves the wrong way, swap its two end angles.
+EYE_CALIBRATION = {
+    5:  (90, 180, 30, 40),   # Left eye horizontal
+    6:  (5, 100, 5, 40),     # Left eye vertical: 5 straight, 100 up, can't look down
+    7:  (90, 180, 30, 60),   # Left eyelid
+    8:  (90, 150, 40, 40),   # Right eye horizontal
+    9:  (10, 100, 10, 40),   # Right eye vertical: 10 straight, 100 up, can't look down
+    10: (80, 180, 80, 60),   # Right eyelid
+}
+
+
+def eye_to_physical(channel, angle):
+    """Turn a 90-centred eye angle into this servo's real angle."""
+    rest, positive_end, negative_end, span = EYE_CALIBRATION[channel]
+    amount = float(np.clip((angle - 90) / span, -1, 1))
+    end = positive_end if amount >= 0 else negative_end
+    return rest + abs(amount) * (end - rest)
 def connect_arduino():
 
     global arduino, last_connection_attempt
@@ -174,6 +198,10 @@ def send_servo_angles(angles):
         + SERVO_OFFSETS
     )
 
+    # Move each eye servo from its own resting angle toward its own limits
+    for channel in EYE_CALIBRATION:
+        physical_angles[channel] = eye_to_physical(channel, angles[channel])
+
     # Apply individual movement limits
     physical_angles = np.clip(
         physical_angles,
@@ -230,6 +258,39 @@ def close_arduino():
 
 
 atexit.register(close_arduino)
+
+
+BLINK_START = 0.50
+BLINK_FULL = 0.68
+# Keep a blink closed long enough for the eyelid servos to get there.
+BLINK_HOLD_SECONDS = 0.18
+
+blink_hold_until = 0.0
+
+
+def raw(scores, name):
+    return float(scores.get(name, 0) or 0)
+
+
+def ramp(value, start, full):
+    """0 below start, 1 at or above full, straight line between."""
+    return float(np.clip((value - start) / (full - start), 0, 1))
+
+
+def eyelid_closure(scores):
+    global blink_hold_until
+
+    blink = (raw(scores, "eyeBlinkLeft") + raw(scores, "eyeBlinkRight")) / 2
+    closure = ramp(blink, BLINK_START, BLINK_FULL)
+
+    now = time.monotonic()
+
+    if closure >= 0.8:
+        blink_hold_until = now + BLINK_HOLD_SECONDS
+    elif now < blink_hold_until:
+        closure = 1.0
+
+    return closure
 
 
 def map_blendshapes(scores):
@@ -328,17 +389,23 @@ def map_blendshapes(scores):
         - get("eyeLookOutLeft") * 40
     )
 
+    # Eyelids: both close together. Looking down alone gives a blink
+    # score near 0.5, and closed eyes give 0.65-0.8, so start closing at 0.5.
+    lid_closure = eyelid_closure(scores)
+
+    # Up/down: looking straight gives look-up near 0.07 and look-down
+    # near 0.15. Blinks also raise look-down, so ignore gaze while closing.
+    up = (raw(scores, "eyeLookUpLeft") + raw(scores, "eyeLookUpRight")) / 2
+    down = (raw(scores, "eyeLookDownLeft") + raw(scores, "eyeLookDownRight")) / 2
+    vertical = (
+        ramp(up, 0.12, 0.35) - ramp(down, 0.25, 0.55)
+    ) * (1 - lid_closure)
+
     # Channel 6: Left eye vertical
-    left_eye_vertical = (
-        90
-        + get("eyeLookUpLeft") * 40
-        - get("eyeLookDownLeft") * 40
-    )
+    left_eye_vertical = 90 + vertical * 40
 
     # Channel 7: Left eyelid
-    left_eyelid = (
-        90 + get("eyeBlinkLeft") * 60
-    )
+    left_eyelid = 90 + lid_closure * 60
 
     # ==========================================
     # RIGHT EYE - 3 SERVOS
@@ -352,16 +419,10 @@ def map_blendshapes(scores):
     )
 
     # Channel 9: Right eye vertical
-    right_eye_vertical = (
-        90
-        + get("eyeLookUpRight") * 40
-        - get("eyeLookDownRight") * 40
-    )
+    right_eye_vertical = 90 + vertical * 40
 
     # Channel 10: Right eyelid
-    right_eyelid = (
-        90 + get("eyeBlinkRight") * 60
-    )
+    right_eyelid = 90 + lid_closure * 60
 
     # All 11 servo channels
     angles = np.array([
